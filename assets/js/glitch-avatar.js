@@ -18,6 +18,12 @@
   var HALF = 1.4;            // boomerang: seconds for one direction (glitch in OR out)
   var PEAK = 1.3;            // boomerang: glitch strength at the turning point
   var HOLD = 1.6, TRANS = 0.7, ALIVE = 2.2;   // classic loop timings
+
+  // ---- cropping (for photos that are not square) ----
+  // The photo is cut into a centered square ("cover"), never squashed.
+  // FOCUS_Y: where the square sits on a tall photo, 0 = top, 0.5 = middle, 1 = bottom.
+  // Portraits usually have the face in the upper part, so 0.4 works well.
+  var FOCUS_Y = 0.4;
   var CYCLE = HOLD + TRANS + ALIVE + TRANS;
 
   var VERT = [
@@ -38,6 +44,8 @@
     "uniform float u_amount; // glitch strength",
     "uniform float u_seed;   // changes ~15x per second -> choppy digital look",
     "uniform float u_px;     // canvas size in pixels",
+    "uniform vec2 u_crop;    // size of the visible square inside the photo (0..1)",
+    "uniform vec2 u_offset;  // where that square starts inside the photo (0..1)",
     "",
     "const vec3 CYAN = vec3(0.0, 0.941, 1.0);",
     "const vec3 MAG  = vec3(1.0, 0.0, 0.831);",
@@ -61,10 +69,11 @@
     "  return mix(c4, c5, t - 4.0);",
     "}",
     "",
-    "vec3 tex(vec2 uv) { return texture2D(u_tex, clamp(uv, 0.0, 1.0)).rgb; }",
+    "vec3 tex(vec2 uv) { return texture2D(u_tex, clamp(uv, u_offset, u_offset + u_crop)).rgb; }",
     "",
     "void main() {",
-    "  vec2 uv = v_uv;",
+    "  // crop: show a square part of the photo instead of squashing all of it",
+    "  vec2 uv = u_offset + v_uv * u_crop;",
     "  float a = u_amount;",
     "",
     "  // 1. horizontal tears: some rows slide sideways",
@@ -189,9 +198,20 @@
     } catch (e) { console.warn("glitch-avatar: cannot use image", e); return; }
 
     var U = {};
-    ["u_time", "u_mix", "u_amount", "u_seed", "u_px"].forEach(function (n) {
+    ["u_time", "u_mix", "u_amount", "u_seed", "u_px", "u_crop", "u_offset"].forEach(function (n) {
       U[n] = gl.getUniformLocation(prog, n);
     });
+
+    // "cover" crop: the largest centered square of the photo (texture is flipped: y=1 is the top)
+    var aspect = img.naturalWidth / img.naturalHeight;
+    if (aspect >= 1) {                                 // wide photo: cut the sides
+      gl.uniform2f(U.u_crop, 1 / aspect, 1);
+      gl.uniform2f(U.u_offset, (1 - 1 / aspect) / 2, 0);
+    } else {                                           // tall photo: cut top/bottom around FOCUS_Y
+      var top = Math.min(Math.max(FOCUS_Y - aspect / 2, 0), 1 - aspect);
+      gl.uniform2f(U.u_crop, 1, aspect);
+      gl.uniform2f(U.u_offset, 0, 1 - top - aspect);
+    }
 
     // put the canvas exactly where the image was
     canvas.className = img.className;
@@ -234,6 +254,7 @@
     // Chirpy puts the sidebar avatar inside <a id="avatar">; data-glitch-avatar works anywhere
     var img = document.querySelector("img[data-glitch-avatar]") || document.querySelector("#avatar img");
     if (!img) return;
+    img.style.objectFit = "cover";                     // no squashing even without WebGL
     if (img.complete && img.naturalWidth) start(img);
     else img.addEventListener("load", function () { start(img); }, { once: true });
   }
